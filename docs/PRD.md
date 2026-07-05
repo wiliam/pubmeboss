@@ -46,8 +46,8 @@ pubmeboss lets a user **compose once and publish (or schedule) the same content 
 | Threads | `threads.provider.ts` | Ready; same Meta App | MVP |
 | YouTube | `youtube.provider.ts` | Ready; own Google Cloud project + OAuth verification | MVP |
 | Telegram | `telegram.provider.ts` | Ready; bot token | MVP |
-| **VK** | `vk.provider.ts` (broken) | **Rework:** move off `vk2.a.*` VK ID tokens (error 1051) to a **community service token** (`wall.post`, photo/video via community upload server). Handle error 27 on media upload. | MVP |
-| **MAX** | none | **New** `max.provider.ts` modeled on `telegram.provider.ts`. MAX Bot API, `POST /messages` to a channel, token in `Authorization` header, SDK `@maxhub/max-bot-api`, 30 req/s limit. | MVP |
+| **VK** | `vk.provider.ts` (reworked) | **Implemented:** VK ID OAuth removed entirely; connect is a **customFields paste flow** — community access token (password field) + community ID (digits). Publishes via `wall.post`, `owner_id=-groupId`, `from_group=1`, API v5.251. VK `{error}` envelopes are surfaced as failures (`assertNoVkError`). Media/error-27 path still needs a live E2E run. | MVP |
+| **MAX** | `max.provider.ts` (new) | **Implemented**, modeled on `telegram.provider.ts`. Connect is a **customFields paste flow** — bot token (password) + channel link (text), no OAuth. API base `platform-api2.max.ru`; publish via `POST /messages?chat_id=...`; media via `POST /uploads` → upload → attach. `GET /chats` list endpoint is deprecated (June 2026); channel resolution uses `GET /chats/{chatLink}`. Upload payload shape unconfirmed against the live API. | MVP |
 | X/Twitter, LinkedIn, Facebook, TikTok | ready | Enable as needed | 1.5 (fast-follow) |
 | Bluesky, Mastodon | ready | **Excluded** | — |
 
@@ -58,9 +58,9 @@ pubmeboss lets a user **compose once and publish (or schedule) the same content 
 - **Composer:** text + media (photo / video / carousel / story / reel, within each platform's API limits), per-platform preview.
 - **Cross-post:** pick N channels → publish/schedule one composition to all; per-channel text overrides.
 - **Scheduling calendar:** visual calendar, drag-drop, delayed publish.
-- **Queue & reliability:** BullMQ jobs firing at time T, retries, per-channel status (success / failed / partial).
+- **Queue & reliability:** current Postiz orchestrates scheduling/publishing through **Temporal** (a dedicated orchestrator app, with its own Postgres + Elasticsearch), not BullMQ — jobs fire at time T with retries and per-channel status (success / failed / partial). Self-host compose (`deploy/docker-compose.yaml`) includes the full Temporal stack.
 - **Multi-account:** several channels per platform within a workspace.
-- **Token storage:** encrypted; VK community service tokens and MAX/Telegram bot tokens entered manually (paste flow); OAuth for Meta/Google.
+- **Token storage:** encrypted; VK (community token + community ID) and MAX (bot token + channel link) are entered via a **customFields paste flow** — no OAuth for either. Telegram bot tokens use the same paste pattern. OAuth remains for Meta/Google.
 - **Public API:** REST for creating/scheduling posts ("one request → all channels").
 - **MCP server:** publish from AI assistants (Claude / Cursor).
 
@@ -76,7 +76,7 @@ pubmeboss lets a user **compose once and publish (or schedule) the same content 
 
 **Divergence discipline (critical):** stay a **thin layer over upstream**. Keep VK/MAX as isolated providers and minimize core edits so pulling upstream stays cheap and Western providers keep getting fixed for free. Prepare the VK change as an upstream-compatible patch where possible.
 
-**Postiz stack (inherited):** NestJS (backend), Next.js / React / TS (frontend), Prisma, BullMQ, Redis, PostgreSQL.
+**Postiz stack (inherited):** NestJS (backend), Next.js / React / TS (frontend), Prisma, **Temporal** (orchestrator, replacing the older BullMQ-based queue), Redis, PostgreSQL.
 
 **Deployment:** self-hosted Docker Compose (e.g. Dokploy / Coolify).
 
@@ -119,7 +119,7 @@ pubmeboss lets a user **compose once and publish (or schedule) the same content 
 2. Create a test workspace (organization); confirm isolation from another workspace.
 3. Connect one test channel each: IG/Threads/YT (OAuth), Telegram (bot token), **VK (community service token)**, **MAX (bot token to a test channel)**.
 4. Composer → select several channels → **publish now**: confirm actual publish to each channel and correct per-channel status.
-5. **Schedule** a post for a future time → confirm the BullMQ job fires and the post appears; verify it shows on the calendar.
+5. **Schedule** a post for a future time → confirm the Temporal workflow fires and the post appears; verify it shows on the calendar.
 6. Test retry with a deliberately invalid token (failed status, retry).
 7. Hit the public **API** endpoint and **MCP** (publish from an AI assistant) → the post goes to all selected channels.
 8. Mirror check: one composition → VK + MAX simultaneously, with media.
